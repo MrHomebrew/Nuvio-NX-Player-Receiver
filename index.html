@@ -19,6 +19,7 @@
     let isLivePipe = false;
     let baseStartSec = 0;
     let fullMovieDur = 0;
+    let lastMimeType = "";
     let mseAbort = null;
 
     function reportLog(msg) {
@@ -76,7 +77,7 @@
           if (durSec > 1) ms.duration = durSec;
           const sb = ms.addSourceBuffer(mimeType);
           const waitUpdate = () => new Promise((res) => {
-            if (!sb.updating) return res();
+            if (!sb.updating || ctrl.signal.aborted || ms.readyState !== "open") return res();
             sb.addEventListener("updateend", res, { once: true });
           });
 
@@ -85,11 +86,12 @@
           const reader = resp.body.getReader();
           reportLog("MSE_OPEN ok mime=" + mimeType);
 
-          while (!ctrl.signal.aborted) {
+          while (!ctrl.signal.aborted && ms.readyState === "open") {
             const { value, done } = await reader.read();
+            if (ctrl.signal.aborted || ms.readyState !== "open") break;
             if (done) {
               await waitUpdate();
-              if (ms.readyState === "open") ms.endOfStream();
+              if (!ctrl.signal.aborted && ms.readyState === "open") ms.endOfStream();
               break;
             }
             if (value && value.byteLength > 0) {
@@ -97,6 +99,7 @@
               if (ctrl.signal.aborted || ms.readyState !== "open") break;
               sb.appendBuffer(value);
               await waitUpdate();
+              if (ctrl.signal.aborted || ms.readyState !== "open") break;
 
               if (sb.buffered.length > 0) {
                 const bStart = sb.buffered.start(0);
@@ -104,8 +107,9 @@
                 if (v.currentTime - bStart > 20) {
                   sb.remove(bStart, v.currentTime - 12);
                   await waitUpdate();
+                  if (ctrl.signal.aborted || ms.readyState !== "open") break;
                 }
-                while (!ctrl.signal.aborted && (bEnd - v.currentTime) > 35) {
+                while (!ctrl.signal.aborted && ms.readyState === "open" && (bEnd - v.currentTime) > 35) {
                   await new Promise((r) => setTimeout(r, 250));
                 }
               }
@@ -138,9 +142,14 @@
           isLivePipe = u.pathname.endsWith("/live.mp4");
           baseStartSec = parseFloat(u.searchParams.get("start") || "0") || 0;
           fullMovieDur = Number(req.media.duration) || 0;
+          if (req.media.contentType && req.media.contentType.includes("codecs=")) {
+            lastMimeType = req.media.contentType;
+          }
+          const mime = (req.media.contentType && req.media.contentType.includes("codecs="))
+            ? req.media.contentType : (lastMimeType || 'video/mp4; codecs="hev1.1.6.L120.90, mp4a.40.2"');
           reportLog("LOAD " + req.media.contentId + " ct=" + req.currentTime + " base=" + baseStartSec + " dur=" + fullMovieDur);
           if (isLivePipe) {
-            const blobUrl = startMsePipe(req.media.contentId, req.media.contentType || 'video/mp4', fullMovieDur);
+            const blobUrl = startMsePipe(req.media.contentId, mime, fullMovieDur);
             if (blobUrl) req.media.contentUrl = blobUrl;
           }
         } catch (e) {}
