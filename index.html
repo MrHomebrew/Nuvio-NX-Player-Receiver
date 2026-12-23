@@ -7,6 +7,19 @@
     html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
     cast-media-player { width: 100%; height: 100%; }
   </style>
+  <script>
+    window._nuvioSB = [];
+    (function() {
+      if (window.MediaSource && MediaSource.prototype.addSourceBuffer) {
+        const origAdd = MediaSource.prototype.addSourceBuffer;
+        MediaSource.prototype.addSourceBuffer = function(mime) {
+          const sb = origAdd.apply(this, arguments);
+          window._nuvioSB.push({ mime: String(mime || ""), sb: sb });
+          return sb;
+        };
+      }
+    })();
+  </script>
   <script src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
 </head>
 <body>
@@ -29,6 +42,19 @@
       return a.join(",");
     }
 
+    function fmtSourceBuffers() {
+      if (!window._nuvioSB || !window._nuvioSB.length) return "";
+      const parts = [];
+      for (let i = 0; i < window._nuvioSB.length; i++) {
+        const entry = window._nuvioSB[i];
+        try {
+          const label = entry.mime.indexOf("audio") >= 0 ? "aBuf" : (entry.mime.indexOf("video") >= 0 ? "vBuf" : "sb");
+          parts.push(label + "=" + fmtRanges(entry.sb.buffered));
+        } catch (e) {}
+      }
+      return parts.length ? (" " + parts.join(" ")) : "";
+    }
+
     function getVideoEl() {
       const cmp = document.querySelector("cast-media-player");
       if (cmp && cmp.shadowRoot) {
@@ -48,8 +74,13 @@
       const v = getVideoEl();
       if (v) {
         const err = v.error ? (" err=" + v.error.code + ":" + (v.error.message || "")) : "";
+        let qStr = "";
+        if (v.getVideoPlaybackQuality) {
+          const q = v.getVideoPlaybackQuality();
+          qStr = " dec=" + q.totalVideoFrames + " drop=" + q.droppedVideoFrames;
+        }
         reportLog(tag + " ct=" + v.currentTime.toFixed(2) + " rs=" + v.readyState + " ns=" + v.networkState +
-                  " paused=" + v.paused + " htmlBuf=" + fmtRanges(v.buffered) + err);
+                  " paused=" + v.paused + " htmlBuf=" + fmtRanges(v.buffered) + fmtSourceBuffers() + qStr + err);
       } else {
         reportLog(tag + " no_video");
       }
@@ -63,6 +94,7 @@
     });
 
     playerManager.setMessageInterceptor(cast.framework.messages.MessageType.LOAD, (req) => {
+      window._nuvioSB = [];
       if (req && req.media && req.media.contentId) {
         try {
           const u = new URL(req.media.contentId);
@@ -91,11 +123,26 @@
       const v = getVideoEl();
       if (v && !v._nuvioHooked) {
         v._nuvioHooked = true;
-        ["waiting", "stalled", "error", "ended", "emptied"].forEach((evName) => {
+        ["waiting", "stalled", "error", "ended", "emptied", "seeked"].forEach((evName) => {
           v.addEventListener(evName, () => diagSnapshot("VID_" + evName.toUpperCase()));
         });
       }
+      try {
+        const sp = playerManager.getShakaPlayer && playerManager.getShakaPlayer();
+        if (sp && !sp._nuvioHooked) {
+          sp._nuvioHooked = true;
+          sp.addEventListener("stalldetected", () => diagSnapshot("SHAKA_STALL"));
+          sp.addEventListener("gapjumped", () => diagSnapshot("SHAKA_GAP_JUMP"));
+          sp.addEventListener("buffering", (e) => {
+            if (e && e.buffering) diagSnapshot("SHAKA_BUF_ON");
+          });
+        }
+      } catch (e) {}
       diagSnapshot("LOAD_OK");
+    });
+
+    playerManager.addEventListener(cast.framework.events.EventType.BUFFERING, (ev) => {
+      if (ev && ev.isBuffering) diagSnapshot("CAF_BUFFERING");
     });
 
     playerManager.addEventListener(cast.framework.events.EventType.ERROR, (ev) => {
@@ -123,4 +170,5 @@
   </script>
 </body>
 </html>
+
 
