@@ -19,6 +19,23 @@
     let logUrl = "";
     let currentFit = "contain"; // "contain" (Fit), "cover" (Fill), "fill" (Stretch)
 
+    const playbackConfig = new cast.framework.PlaybackConfig();
+    playbackConfig.shakaConfig = {
+      manifest: {
+        hls: {
+          sequenceMode: true
+        }
+      },
+      streaming: {
+        bufferingGoal: 40,
+        rebufferingGoal: 2,
+        bufferBehind: 15,
+        jumpLargeGaps: true,
+        smallGapLimit: 0.5,
+        retryParameters: { maxAttempts: 5, baseDelay: 500, backoffFactor: 1.5 }
+      }
+    };
+
     function reportLog(msg) {
       if (!logUrl) return;
       try { fetch(logUrl + "?msg=" + encodeURIComponent(msg), { mode: "no-cors" }); } catch (e) {}
@@ -94,6 +111,15 @@
           } else if (req.media.customData && req.media.customData.aspectMode !== undefined) {
             applyObjectFit(req.media.customData.aspectMode);
           }
+
+          // Scope sequenceMode: false strictly to the Switch's local HLS remuxer (continuous tfdt)
+          const isLocalRemux = (u.port === "28280" || u.pathname === "/master.m3u8");
+          playbackConfig.shakaConfig.manifest.hls.sequenceMode = !isLocalRemux;
+          const sp = playerManager.getShakaPlayer && playerManager.getShakaPlayer();
+          if (sp) {
+            sp.configure({ manifest: { hls: { sequenceMode: !isLocalRemux } } });
+          }
+
           reportLog("LOAD " + req.media.contentId + " ct=" + req.currentTime);
         } catch (e) {}
       }
@@ -132,24 +158,8 @@
       diagSnapshot("CAF_ERR_SNAP");
     });
 
-    const playbackConfig = new cast.framework.PlaybackConfig();
-    playbackConfig.shakaConfig = {
-      manifest: {
-        hls: {
-          sequenceMode: false
-        }
-      },
-      streaming: {
-        bufferingGoal: 40,
-        rebufferingGoal: 2,
-        bufferBehind: 15,
-        jumpLargeGaps: true,
-        smallGapLimit: 0.5,
-        retryParameters: { maxAttempts: 5, baseDelay: 500, backoffFactor: 1.5 }
-      }
-    };
-
     context.start({ playbackConfig: playbackConfig });
   </script>
 </body>
 </html>
+
