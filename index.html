@@ -112,8 +112,8 @@
       if (!v || v.paused || v.readyState < 2) { stuckTicks = 0; return; }
       if (Math.abs(v.currentTime - lastCt) < 0.02) {
         stuckTicks++;
-        if (stuckTicks === 2 || stuckTicks === 5) diagSnapshot("VID_FREEZE_" + stuckTicks);
-        if (stuckTicks === 3 && v.buffered && v.buffered.length > 0) {
+        if (stuckTicks === 3 || stuckTicks === 6) diagSnapshot("VID_FREEZE_" + stuckTicks);
+        if (stuckTicks === 5 && v.buffered && v.buffered.length > 0) {
           v.currentTime = v.currentTime + 0.04;
           reportLog("VID_NUDGE ct=" + v.currentTime.toFixed(2));
         }
@@ -130,7 +130,7 @@
       manifest: { retryParameters: retryCfg },
       streaming: {
         bufferingGoal: 60,
-        rebufferingGoal: 2,
+        rebufferingGoal: 4,
         bufferBehind: 20,
         jumpLargeGaps: true,
         smallGapLimit: 0.5,
