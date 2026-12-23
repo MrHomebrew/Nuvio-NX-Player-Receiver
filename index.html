@@ -7,7 +7,7 @@
     html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
     cast-media-player { width: 100%; height: 100%; }
   </style>
-  <script src="https://gstatic.com"></script>
+  <script src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
 </head>
 <body>
   <cast-media-player></cast-media-player>
@@ -107,10 +107,10 @@
     playbackConfig.autoResumeDuration = 2;
     playbackConfig.shakaConfig = {
       streaming: {
-        bufferingGoal: 12,
+        bufferingGoal: 20,
         rebufferingGoal: 2,
-        bufferBehind: 4,
-        evictionGoal: 4,
+        bufferBehind: 30,
+        evictionGoal: 20,
         smallGapLimit: 0.5,
         jumpLargeGaps: true
       }
@@ -123,3 +123,4 @@
   </script>
 </body>
 </html>
+
