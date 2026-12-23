@@ -7,14 +7,16 @@
     html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
     cast-media-player { width: 100%; height: 100%; }
   </style>
-  <script src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
+  <script src="//www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
 </head>
 <body>
   <cast-media-player></cast-media-player>
   <script>
     const context = cast.framework.CastReceiverContext.getInstance();
     const playerManager = context.getPlayerManager();
+    const CUSTOM_NS = "urn:x-cast:com.nuvio.cast";
     let logUrl = "";
+    let currentAspectMode = 0; // 0 = Fit (contain), 1 = Fill (cover), 2 = Stretch (fill)
 
     function reportLog(msg) {
       if (!logUrl) return;
@@ -37,6 +39,17 @@
       return document.querySelector("video");
     }
 
+    function applyAspectMode(mode) {
+      const m = Number(mode);
+      currentAspectMode = (m === 1 || m === 2) ? m : 0;
+      const v = getVideoEl();
+      if (!v) return;
+      // 0 = Fit (contain), 1 = Fill/Zoom (cover), 2 = Stretch (fill)
+      const fitVal = (currentAspectMode === 1) ? "cover" : (currentAspectMode === 2) ? "fill" : "contain";
+      v.style.setProperty("object-fit", fitVal, "important");
+      reportLog("ASPECT_MODE=" + currentAspectMode + " -> " + fitVal);
+    }
+
     function diagSnapshot(tag) {
       const v = getVideoEl();
       if (v) {
@@ -53,11 +66,24 @@
       }
     }
 
+    context.addCustomMessageListener(CUSTOM_NS, (event) => {
+      const data = event && event.data ? event.data : {};
+      if (data.type === "ASPECT_MODE" && data.mode !== undefined) {
+        applyAspectMode(data.mode);
+      }
+    });
+
     playerManager.setMessageInterceptor(cast.framework.messages.MessageType.LOAD, (req) => {
       if (req && req.media && req.media.contentId) {
         try {
           const u = new URL(req.media.contentId);
           logUrl = u.origin + "/rxlog";
+          const arParam = u.searchParams.get("ar");
+          if (arParam !== null) {
+            applyAspectMode(parseInt(arParam, 10));
+          } else if (req.media.customData && req.media.customData.aspectMode !== undefined) {
+            applyAspectMode(req.media.customData.aspectMode);
+          }
           reportLog("LOAD " + req.media.contentId + " ct=" + req.currentTime);
         } catch (e) {}
       }
@@ -72,6 +98,7 @@
           v.addEventListener(evName, () => diagSnapshot("VID_" + evName.toUpperCase()));
         });
       }
+      applyAspectMode(currentAspectMode);
       try {
         const sp = playerManager.getShakaPlayer && playerManager.getShakaPlayer();
         if (sp && !sp._nuvioHooked) {
@@ -111,3 +138,4 @@
   </script>
 </body>
 </html>
+
