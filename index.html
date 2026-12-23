@@ -16,6 +16,9 @@
     const playerManager = context.getPlayerManager();
     let logUrl = "";
     let currentFit = "contain";
+    let isLivePipe = false;
+    let baseStartSec = 0;
+    let fullMovieDur = 0;
 
     function reportLog(msg) {
       if (!logUrl) return;
@@ -27,11 +30,6 @@
       const a = [];
       for (let i = 0; i < r.length; i++) a.push(r.start(i).toFixed(2) + "-" + r.end(i).toFixed(2));
       return a.join(",");
-    }
-
-    function fmtArr(r) {
-      if (!r || !r.length) return "none";
-      return r.map((x) => x.start.toFixed(2) + "-" + x.end.toFixed(2)).join(",");
     }
 
     function getVideoEl() {
@@ -51,22 +49,12 @@
 
     function diagSnapshot(tag) {
       const v = getVideoEl();
-      const sp = playerManager.getShakaPlayer && playerManager.getShakaPlayer();
-      let shakaInfo = "";
-      try {
-        if (sp) {
-          const bi = sp.getBufferedInfo();
-          const st = sp.getStats();
-          shakaInfo = " vBuf=" + fmtArr(bi.video) + " aBuf=" + fmtArr(bi.audio) +
-                      " dec=" + st.decodedFrames + " drop=" + st.droppedFrames + " corr=" + st.corruptedFrames;
-        }
-      } catch (e) {}
       if (v) {
         const err = v.error ? (" err=" + v.error.code + ":" + (v.error.message || "")) : "";
         reportLog(tag + " ct=" + v.currentTime.toFixed(2) + " rs=" + v.readyState + " ns=" + v.networkState +
-                  " paused=" + v.paused + " htmlBuf=" + fmtRanges(v.buffered) + shakaInfo + err);
+                  " paused=" + v.paused + " htmlBuf=" + fmtRanges(v.buffered) + err);
       } else {
-        reportLog(tag + " no_video" + shakaInfo);
+        reportLog(tag + " no_video");
       }
     }
 
@@ -78,14 +66,28 @@
     });
 
     playerManager.setMessageInterceptor(cast.framework.messages.MessageType.LOAD, (req) => {
+      isLivePipe = false;
+      baseStartSec = 0;
+      fullMovieDur = 0;
       if (req && req.media && req.media.contentId) {
         try {
           const u = new URL(req.media.contentId);
           logUrl = u.origin + "/rxlog";
-          reportLog("LOAD " + req.media.contentId + " ct=" + req.currentTime);
+          isLivePipe = u.pathname.endsWith("/live.mp4");
+          baseStartSec = parseFloat(u.searchParams.get("start") || "0") || 0;
+          fullMovieDur = Number(req.media.duration) || 0;
+          reportLog("LOAD " + req.media.contentId + " ct=" + req.currentTime + " base=" + baseStartSec + " dur=" + fullMovieDur);
         } catch (e) {}
       }
       return req;
+    });
+
+    playerManager.setMessageInterceptor(cast.framework.messages.MessageType.MEDIA_STATUS, (status) => {
+      if (isLivePipe && status) {
+        if (typeof status.currentTime === "number") status.currentTime += baseStartSec;
+        if (status.media && fullMovieDur > 0) status.media.duration = fullMovieDur;
+      }
+      return status;
     });
 
     playerManager.addEventListener(cast.framework.events.EventType.PLAYER_LOAD_COMPLETE, () => {
@@ -113,7 +115,7 @@
       if (Math.abs(v.currentTime - lastCt) < 0.02) {
         stuckTicks++;
         if (stuckTicks === 3 || stuckTicks === 6) diagSnapshot("VID_FREEZE_" + stuckTicks);
-        if (stuckTicks === 5 && v.buffered && v.buffered.length > 0) {
+        if (!isLivePipe && stuckTicks === 5 && v.seekable && v.seekable.length > 0) {
           v.currentTime = v.currentTime + 0.04;
           reportLog("VID_NUDGE ct=" + v.currentTime.toFixed(2));
         }
@@ -142,3 +144,4 @@
   </script>
 </body>
 </html>
+
