@@ -19,6 +19,7 @@
     let isLivePipe = false;
     let baseStartSec = 0;
     let fullMovieDur = 0;
+    let mseAbort = null;
 
     function reportLog(msg) {
       if (!logUrl) return;
@@ -58,6 +59,66 @@
       }
     }
 
+    function startMsePipe(streamUrl, mimeType, durSec) {
+      if (mseAbort) { try { mseAbort.abort(); } catch (e) {} mseAbort = null; }
+      const v = getVideoEl();
+      if (!v || !window.MediaSource || !MediaSource.isTypeSupported(mimeType)) {
+        reportLog("MSE_FALLBACK_DIRECT mime=" + mimeType);
+        return false;
+      }
+      const ctrl = new AbortController();
+      mseAbort = ctrl;
+      const ms = new MediaSource();
+      const objUrl = URL.createObjectURL(ms);
+
+      ms.addEventListener("sourceopen", async () => {
+        try {
+          if (durSec > 1) ms.duration = durSec;
+          const sb = ms.addSourceBuffer(mimeType);
+          const waitUpdate = () => new Promise((res) => {
+            if (!sb.updating) return res();
+            sb.addEventListener("updateend", res, { once: true });
+          });
+
+          const resp = await fetch(streamUrl, { signal: ctrl.signal });
+          if (!resp.ok || !resp.body) { reportLog("MSE_FETCH_ERR " + resp.status); return; }
+          const reader = resp.body.getReader();
+          reportLog("MSE_OPEN ok mime=" + mimeType);
+
+          while (!ctrl.signal.aborted) {
+            const { value, done } = await reader.read();
+            if (done) {
+              await waitUpdate();
+              if (ms.readyState === "open") ms.endOfStream();
+              break;
+            }
+            if (value && value.byteLength > 0) {
+              await waitUpdate();
+              if (ctrl.signal.aborted || ms.readyState !== "open") break;
+              sb.appendBuffer(value);
+              await waitUpdate();
+
+              if (sb.buffered.length > 0) {
+                const bStart = sb.buffered.start(0);
+                const bEnd = sb.buffered.end(sb.buffered.length - 1);
+                if (v.currentTime - bStart > 20) {
+                  sb.remove(bStart, v.currentTime - 12);
+                  await waitUpdate();
+                }
+                while (!ctrl.signal.aborted && (bEnd - v.currentTime) > 35) {
+                  await new Promise((r) => setTimeout(r, 250));
+                }
+              }
+            }
+          }
+        } catch (err) {
+          if (!ctrl.signal.aborted) reportLog("MSE_ERR " + (err && err.message ? err.message : err));
+        }
+      }, { once: true });
+
+      return objUrl;
+    }
+
     context.addCustomMessageListener("urn:x-cast:com.nuvio.aspect", (ev) => {
       if (ev && ev.data && ev.data.fit) {
         applyFit(ev.data.fit);
@@ -69,6 +130,7 @@
       isLivePipe = false;
       baseStartSec = 0;
       fullMovieDur = 0;
+      if (mseAbort) { try { mseAbort.abort(); } catch (e) {} mseAbort = null; }
       if (req && req.media && req.media.contentId) {
         try {
           const u = new URL(req.media.contentId);
@@ -77,6 +139,10 @@
           baseStartSec = parseFloat(u.searchParams.get("start") || "0") || 0;
           fullMovieDur = Number(req.media.duration) || 0;
           reportLog("LOAD " + req.media.contentId + " ct=" + req.currentTime + " base=" + baseStartSec + " dur=" + fullMovieDur);
+          if (isLivePipe) {
+            const blobUrl = startMsePipe(req.media.contentId, req.media.contentType || 'video/mp4', fullMovieDur);
+            if (blobUrl) req.media.contentUrl = blobUrl;
+          }
         } catch (e) {}
       }
       return req;
@@ -125,23 +191,7 @@
       lastCt = v.currentTime;
     }, 1000);
 
-    const retryCfg = { maxAttempts: 8, baseDelay: 500, backoffFactor: 1.5, timeout: 60000 };
-    const playbackConfig = new cast.framework.PlaybackConfig();
-    playbackConfig.segmentRequestRetryLimit = 8;
-    playbackConfig.shakaConfig = {
-      manifest: { retryParameters: retryCfg },
-      streaming: {
-        bufferingGoal: 60,
-        rebufferingGoal: 4,
-        bufferBehind: 20,
-        jumpLargeGaps: true,
-        smallGapLimit: 0.5,
-        retryParameters: retryCfg
-      }
-    };
-
-    context.start({ playbackConfig: playbackConfig });
+    context.start();
   </script>
 </body>
 </html>
-
