@@ -104,14 +104,10 @@
 
               if (sb.buffered.length > 0) {
                 const bStart = sb.buffered.start(0);
-                const bEnd = sb.buffered.end(sb.buffered.length - 1);
-                if (v.currentTime - bStart > 20) {
-                  sb.remove(bStart, v.currentTime - 12);
+                if (v.currentTime - bStart > 90) {
+                  sb.remove(bStart, v.currentTime - 45);
                   await waitUpdate();
                   if (ctrl.signal.aborted || ms.readyState !== "open") break;
-                }
-                while (!ctrl.signal.aborted && ms.readyState === "open" && (bEnd - v.currentTime) > 35) {
-                  await new Promise((r) => setTimeout(r, 250));
                 }
               }
             }
