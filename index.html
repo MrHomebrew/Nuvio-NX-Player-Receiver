@@ -101,6 +101,19 @@
       diagSnapshot("CAF_ERR_SNAP");
     });
 
+    const playbackConfig = new cast.framework.PlaybackConfig();
+    playbackConfig.autoResumeDuration = 2;
+    playbackConfig.autoPauseDuration = 1;
+    playbackConfig.shakaConfig = {
+      streaming: {
+        bufferingGoal: 8,
+        rebufferingGoal: 2,
+        bufferBehind: 4,
+        evictionGoal: 4
+      }
+    };
+    playerManager.setPlaybackConfig(playbackConfig);
+
     context.start();
   </script>
 </body>
