@@ -2,7 +2,7 @@
 <html>
 <head>
   <meta charset="utf-8" />
-  <title>Nuvio Cast Receiver</title>
+  <title>Nuvio NX Cast Receiver</title>
   <style>
     html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
     cast-media-player { width: 100%; height: 100%; }
@@ -113,21 +113,28 @@
       if (Math.abs(v.currentTime - lastCt) < 0.02) {
         stuckTicks++;
         if (stuckTicks === 2 || stuckTicks === 5) diagSnapshot("VID_FREEZE_" + stuckTicks);
+        if (stuckTicks === 3 && v.buffered && v.buffered.length > 0) {
+          v.currentTime = v.currentTime + 0.04;
+          reportLog("VID_NUDGE ct=" + v.currentTime.toFixed(2));
+        }
       } else {
         stuckTicks = 0;
       }
       lastCt = v.currentTime;
     }, 1000);
 
+    const retryCfg = { maxAttempts: 8, baseDelay: 500, backoffFactor: 1.5, timeout: 60000 };
     const playbackConfig = new cast.framework.PlaybackConfig();
+    playbackConfig.segmentRequestRetryLimit = 8;
     playbackConfig.shakaConfig = {
+      manifest: { retryParameters: retryCfg },
       streaming: {
         bufferingGoal: 60,
         rebufferingGoal: 2,
         bufferBehind: 20,
         jumpLargeGaps: true,
         smallGapLimit: 0.5,
-        retryParameters: { maxAttempts: 5, baseDelay: 500, backoffFactor: 1.5 }
+        retryParameters: retryCfg
       }
     };
 
