@@ -2,24 +2,11 @@
 <html>
 <head>
   <meta charset="utf-8" />
-  <title>Nuvio NX Player Receiver</title>
+  <title>Nuvio Cast Receiver</title>
   <style>
     html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
     cast-media-player { width: 100%; height: 100%; }
   </style>
-  <script>
-    window._nuvioSB = [];
-    (function() {
-      if (window.MediaSource && MediaSource.prototype.addSourceBuffer) {
-        const origAdd = MediaSource.prototype.addSourceBuffer;
-        MediaSource.prototype.addSourceBuffer = function(mime) {
-          const sb = origAdd.apply(this, arguments);
-          window._nuvioSB.push({ mime: String(mime || ""), sb: sb });
-          return sb;
-        };
-      }
-    })();
-  </script>
   <script src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
 </head>
 <body>
@@ -28,145 +15,40 @@
     const context = cast.framework.CastReceiverContext.getInstance();
     const playerManager = context.getPlayerManager();
     let logUrl = "";
-    let currentFit = "contain";
 
     function reportLog(msg) {
       if (!logUrl) return;
       try { fetch(logUrl + "?msg=" + encodeURIComponent(msg), { mode: "no-cors" }); } catch (e) {}
     }
 
-    function fmtRanges(r) {
-      if (!r || !r.length) return "none";
-      const a = [];
-      for (let i = 0; i < r.length; i++) a.push(r.start(i).toFixed(2) + "-" + r.end(i).toFixed(2));
-      return a.join(",");
-    }
-
-    function fmtSourceBuffers() {
-      if (!window._nuvioSB || !window._nuvioSB.length) return "";
-      const parts = [];
-      for (let i = 0; i < window._nuvioSB.length; i++) {
-        const entry = window._nuvioSB[i];
-        try {
-          const label = entry.mime.indexOf("audio") >= 0 ? "aBuf" : (entry.mime.indexOf("video") >= 0 ? "vBuf" : "sb");
-          parts.push(label + "=" + fmtRanges(entry.sb.buffered));
-        } catch (e) {}
-      }
-      return parts.length ? (" " + parts.join(" ")) : "";
-    }
-
-    function getVideoEl() {
-      const cmp = document.querySelector("cast-media-player");
-      if (cmp && cmp.shadowRoot) {
-        const v = cmp.shadowRoot.querySelector("video");
-        if (v) return v;
-      }
-      return document.querySelector("video");
-    }
-
-    function applyFit(mode) {
-      currentFit = mode || "contain";
-      const v = getVideoEl();
-      if (v) v.style.objectFit = currentFit;
-    }
-
-    function diagSnapshot(tag) {
-      const v = getVideoEl();
-      if (v) {
-        const err = v.error ? (" err=" + v.error.code + ":" + (v.error.message || "")) : "";
-        let qStr = "";
-        if (v.getVideoPlaybackQuality) {
-          const q = v.getVideoPlaybackQuality();
-          qStr = " dec=" + q.totalVideoFrames + " drop=" + q.droppedVideoFrames;
-        }
-        reportLog(tag + " ct=" + v.currentTime.toFixed(2) + " rs=" + v.readyState + " ns=" + v.networkState +
-                  " paused=" + v.paused + " htmlBuf=" + fmtRanges(v.buffered) + fmtSourceBuffers() + qStr + err);
-      } else {
-        reportLog(tag + " no_video");
-      }
-    }
-
-    context.addCustomMessageListener("urn:x-cast:com.nuvio.aspect", (ev) => {
-      if (ev && ev.data && ev.data.fit) {
-        applyFit(ev.data.fit);
-        reportLog("ASPECT_FIT " + currentFit);
-      }
-    });
-
     playerManager.setMessageInterceptor(cast.framework.messages.MessageType.LOAD, (req) => {
-      window._nuvioSB = [];
       if (req && req.media && req.media.contentId) {
         try {
           const u = new URL(req.media.contentId);
           logUrl = u.origin + "/rxlog";
-          if (u.pathname.endsWith("/master.m3u8")) {
-            req.media.hlsSegmentFormat = cast.framework.messages.HlsSegmentFormat.FMP4;
-            req.media.hlsVideoSegmentFormat = cast.framework.messages.HlsVideoSegmentFormat.FMP4;
-            const can4k = context.canDisplayType("video/mp4", "hev1.1.6.L150.90", 3840, 2160);
-            const canAc3 = context.canDisplayType("audio/mp4", "ac-3");
-            const canEac3 = context.canDisplayType("audio/mp4", "ec-3");
-            if (!can4k) u.searchParams.set("compat1080", "1");
-            else u.searchParams.delete("compat1080");
-            if (canAc3) u.searchParams.set("ac3", "1");
-            if (canEac3) u.searchParams.set("ec3", "1");
-            req.media.contentId = u.toString();
-            reportLog("CAPS 4k=" + (can4k ? 1 : 0) + " ac3=" + (canAc3 ? 1 : 0) + " ec3=" + (canEac3 ? 1 : 0));
-          }
           reportLog("LOAD " + req.media.contentId + " ct=" + req.currentTime);
         } catch (e) {}
       }
       return req;
     });
 
-    playerManager.addEventListener(cast.framework.events.EventType.PLAYER_LOAD_COMPLETE, () => {
-      applyFit(currentFit);
-      const v = getVideoEl();
-      if (v && !v._nuvioHooked) {
-        v._nuvioHooked = true;
-        ["waiting", "stalled", "error", "ended", "emptied", "seeked"].forEach((evName) => {
-          v.addEventListener(evName, () => diagSnapshot("VID_" + evName.toUpperCase()));
-        });
-      }
-      try {
-        const sp = playerManager.getShakaPlayer && playerManager.getShakaPlayer();
-        if (sp && !sp._nuvioHooked) {
-          sp._nuvioHooked = true;
-          sp.addEventListener("stalldetected", () => diagSnapshot("SHAKA_STALL"));
-          sp.addEventListener("gapjumped", () => diagSnapshot("SHAKA_GAP_JUMP"));
-          sp.addEventListener("buffering", (e) => {
-            if (e && e.buffering) diagSnapshot("SHAKA_BUF_ON");
-          });
-        }
-      } catch (e) {}
-      diagSnapshot("LOAD_OK");
-    });
-
-    playerManager.addEventListener(cast.framework.events.EventType.BUFFERING, (ev) => {
-      if (ev && ev.isBuffering) diagSnapshot("CAF_BUFFERING");
-    });
-
     playerManager.addEventListener(cast.framework.events.EventType.ERROR, (ev) => {
       reportLog("CAF_ERR " + JSON.stringify(ev));
-      diagSnapshot("CAF_ERR_SNAP");
     });
 
     const playbackConfig = new cast.framework.PlaybackConfig();
     playbackConfig.shakaConfig = {
       streaming: {
-        bufferingGoal: 12,
+        bufferingGoal: 60,
         rebufferingGoal: 2,
-        bufferBehind: 12,
-        evictionGoal: 10,
+        bufferBehind: 20,
         jumpLargeGaps: true,
-        smallGapLimit: 1.5,
+        smallGapLimit: 0.5,
         retryParameters: { maxAttempts: 5, baseDelay: 500, backoffFactor: 1.5 }
       }
     };
 
-    const options = new cast.framework.CastReceiverOptions();
-    options.playbackConfig = playbackConfig;
-    options.disableIdleTimeout = true;
-    context.start(options);
+    context.start({ playbackConfig: playbackConfig });
   </script>
 </body>
 </html>
