@@ -106,15 +106,19 @@
     playbackConfig.autoPauseDuration = 1;
     playbackConfig.shakaConfig = {
       streaming: {
-        bufferingGoal: 8,
+        bufferingGoal: 12,
         rebufferingGoal: 2,
         bufferBehind: 4,
-        evictionGoal: 4
+        evictionGoal: 4,
+        smallGapLimit: 0.5,
+        jumpLargeGaps: true
       }
     };
-    playerManager.setPlaybackConfig(playbackConfig);
 
-    context.start();
+    const options = new cast.framework.CastReceiverOptions();
+    options.playbackConfig = playbackConfig;
+    options.disableIdleTimeout = true;
+    context.start(options);
   </script>
 </body>
 </html>
