@@ -16,11 +16,6 @@
     const playerManager = context.getPlayerManager();
     let logUrl = "";
     let currentFit = "contain";
-    let isLivePipe = false;
-    let baseStartSec = 0;
-    let fullMovieDur = 0;
-    let lastMimeType = "";
-    let mseAbort = null;
 
     function reportLog(msg) {
       if (!logUrl) return;
@@ -60,66 +55,6 @@
       }
     }
 
-    function startMsePipe(streamUrl, mimeType, durSec, startOffsetSec) {
-      if (mseAbort) { try { mseAbort.abort(); } catch (e) {} mseAbort = null; }
-      const v = getVideoEl();
-      if (!v || !window.MediaSource || !MediaSource.isTypeSupported(mimeType)) {
-        reportLog("MSE_FALLBACK_DIRECT mime=" + mimeType);
-        return false;
-      }
-      const ctrl = new AbortController();
-      mseAbort = ctrl;
-      const ms = new MediaSource();
-      const objUrl = URL.createObjectURL(ms);
-
-      ms.addEventListener("sourceopen", async () => {
-        try {
-          if (durSec > 1) ms.duration = durSec;
-          const sb = ms.addSourceBuffer(mimeType);
-          if (startOffsetSec > 0) sb.timestampOffset = startOffsetSec;
-          const waitUpdate = () => new Promise((res) => {
-            if (!sb.updating || ctrl.signal.aborted || ms.readyState !== "open") return res();
-            sb.addEventListener("updateend", res, { once: true });
-          });
-
-          const resp = await fetch(streamUrl, { signal: ctrl.signal });
-          if (!resp.ok || !resp.body) { reportLog("MSE_FETCH_ERR " + resp.status); return; }
-          const reader = resp.body.getReader();
-          reportLog("MSE_OPEN ok mime=" + mimeType + " offset=" + startOffsetSec);
-
-          while (!ctrl.signal.aborted && ms.readyState === "open") {
-            const { value, done } = await reader.read();
-            if (ctrl.signal.aborted || ms.readyState !== "open") break;
-            if (done) {
-              await waitUpdate();
-              if (!ctrl.signal.aborted && ms.readyState === "open") ms.endOfStream();
-              break;
-            }
-            if (value && value.byteLength > 0) {
-              await waitUpdate();
-              if (ctrl.signal.aborted || ms.readyState !== "open") break;
-              sb.appendBuffer(value);
-              await waitUpdate();
-              if (ctrl.signal.aborted || ms.readyState !== "open") break;
-
-              if (sb.buffered.length > 0) {
-                const bStart = sb.buffered.start(0);
-                if (v.currentTime - bStart > 90) {
-                  sb.remove(bStart, v.currentTime - 45);
-                  await waitUpdate();
-                  if (ctrl.signal.aborted || ms.readyState !== "open") break;
-                }
-              }
-            }
-          }
-        } catch (err) {
-          if (!ctrl.signal.aborted) reportLog("MSE_ERR " + (err && err.message ? err.message : err));
-        }
-      }, { once: true });
-
-      return objUrl;
-    }
-
     context.addCustomMessageListener("urn:x-cast:com.nuvio.aspect", (ev) => {
       if (ev && ev.data && ev.data.fit) {
         applyFit(ev.data.fit);
@@ -128,40 +63,14 @@
     });
 
     playerManager.setMessageInterceptor(cast.framework.messages.MessageType.LOAD, (req) => {
-      isLivePipe = false;
-      baseStartSec = 0;
-      fullMovieDur = 0;
-      if (mseAbort) { try { mseAbort.abort(); } catch (e) {} mseAbort = null; }
       if (req && req.media && req.media.contentId) {
         try {
           const u = new URL(req.media.contentId);
           logUrl = u.origin + "/rxlog";
-          isLivePipe = u.pathname.endsWith("/live.mp4");
-          baseStartSec = parseFloat(u.searchParams.get("start") || "0") || 0;
-          fullMovieDur = Number(req.media.duration) || 0;
-          if (req.media.contentType && req.media.contentType.includes("codecs=")) {
-            lastMimeType = req.media.contentType;
-          }
-          const mime = (req.media.contentType && req.media.contentType.includes("codecs="))
-            ? req.media.contentType : (lastMimeType || 'video/mp4; codecs="hev1.1.6.L120.90, mp4a.40.2"');
-          reportLog("LOAD " + req.media.contentId + " ct=" + req.currentTime + " base=" + baseStartSec + " dur=" + fullMovieDur);
-          if (isLivePipe) {
-            const blobUrl = startMsePipe(req.media.contentId, mime, fullMovieDur, baseStartSec);
-            if (blobUrl) {
-              req.media.contentUrl = blobUrl;
-              req.currentTime = baseStartSec;
-            }
-          }
+          reportLog("LOAD " + req.media.contentId + " ct=" + req.currentTime);
         } catch (e) {}
       }
       return req;
-    });
-
-    playerManager.setMessageInterceptor(cast.framework.messages.MessageType.MEDIA_STATUS, (status) => {
-      if (isLivePipe && status && status.media && fullMovieDur > 0) {
-        status.media.duration = fullMovieDur;
-      }
-      return status;
     });
 
     playerManager.addEventListener(cast.framework.events.EventType.PLAYER_LOAD_COMPLETE, () => {
@@ -180,24 +89,6 @@
       reportLog("CAF_ERR " + JSON.stringify(ev));
       diagSnapshot("CAF_ERR_SNAP");
     });
-
-    let lastCt = -1;
-    let stuckTicks = 0;
-    setInterval(() => {
-      const v = getVideoEl();
-      if (!v || v.paused || v.readyState < 2) { stuckTicks = 0; return; }
-      if (Math.abs(v.currentTime - lastCt) < 0.02) {
-        stuckTicks++;
-        if (stuckTicks === 3 || stuckTicks === 6) diagSnapshot("VID_FREEZE_" + stuckTicks);
-        if (!isLivePipe && stuckTicks === 5 && v.seekable && v.seekable.length > 0) {
-          v.currentTime = v.currentTime + 0.04;
-          reportLog("VID_NUDGE ct=" + v.currentTime.toFixed(2));
-        }
-      } else {
-        stuckTicks = 0;
-      }
-      lastCt = v.currentTime;
-    }, 1000);
 
     context.start();
   </script>
