@@ -15,11 +15,67 @@
     const context = cast.framework.CastReceiverContext.getInstance();
     const playerManager = context.getPlayerManager();
     let logUrl = "";
+    let currentFit = "contain";
 
     function reportLog(msg) {
       if (!logUrl) return;
       try { fetch(logUrl + "?msg=" + encodeURIComponent(msg), { mode: "no-cors" }); } catch (e) {}
     }
+
+    function fmtRanges(r) {
+      if (!r || !r.length) return "none";
+      const a = [];
+      for (let i = 0; i < r.length; i++) a.push(r.start(i).toFixed(2) + "-" + r.end(i).toFixed(2));
+      return a.join(",");
+    }
+
+    function fmtArr(r) {
+      if (!r || !r.length) return "none";
+      return r.map((x) => x.start.toFixed(2) + "-" + x.end.toFixed(2)).join(",");
+    }
+
+    function getVideoEl() {
+      const cmp = document.querySelector("cast-media-player");
+      if (cmp && cmp.shadowRoot) {
+        const v = cmp.shadowRoot.querySelector("video");
+        if (v) return v;
+      }
+      return document.querySelector("video");
+    }
+
+    function applyFit(mode) {
+      currentFit = mode || "contain";
+      const v = getVideoEl();
+      if (v) v.style.objectFit = currentFit;
+    }
+
+    function diagSnapshot(tag) {
+      const v = getVideoEl();
+      const sp = playerManager.getShakaPlayer && playerManager.getShakaPlayer();
+      let shakaInfo = "";
+      try {
+        if (sp) {
+          const bi = sp.getBufferedInfo();
+          const st = sp.getStats();
+          shakaInfo = " vBuf=" + fmtArr(bi.video) + " aBuf=" + fmtArr(bi.audio) +
+                      " dec=" + st.decodedFrames + " drop=" + st.droppedFrames + " corr=" + st.corruptedFrames;
+        }
+      } catch (e) {}
+      if (v) {
+        const err = v.error ? (" err=" + v.error.code + ":" + (v.error.message || "")) : "";
+        reportLog(tag + " ct=" + v.currentTime.toFixed(2) + " rs=" + v.readyState + " ns=" + v.networkState +
+                  " paused=" + v.paused + " htmlBuf=" + fmtRanges(v.buffered) + shakaInfo + err);
+      } else {
+        reportLog(tag + " no_video" + shakaInfo);
+      }
+    }
+
+    context.addCustomMessageListener("urn:x-cast:com.nuvio.aspect", (ev) => {
+      if (ev && ev.data && ev.data.fit) {
+        applyFit(ev.data.fit);
+        reportLog("ASPECT_FIT " + currentFit);
+      }
+    });
 
     playerManager.setMessageInterceptor(cast.framework.messages.MessageType.LOAD, (req) => {
       if (req && req.media && req.media.contentId) {
@@ -32,9 +88,36 @@
       return req;
     });
 
+    playerManager.addEventListener(cast.framework.events.EventType.PLAYER_LOAD_COMPLETE, () => {
+      applyFit(currentFit);
+      const v = getVideoEl();
+      if (v && !v._nuvioHooked) {
+        v._nuvioHooked = true;
+        ["waiting", "stalled", "error", "ended", "emptied"].forEach((evName) => {
+          v.addEventListener(evName, () => diagSnapshot("VID_" + evName.toUpperCase()));
+        });
+      }
+      diagSnapshot("LOAD_OK");
+    });
+
     playerManager.addEventListener(cast.framework.events.EventType.ERROR, (ev) => {
       reportLog("CAF_ERR " + JSON.stringify(ev));
+      diagSnapshot("CAF_ERR_SNAP");
     });
+
+    let lastCt = -1;
+    let stuckTicks = 0;
+    setInterval(() => {
+      const v = getVideoEl();
+      if (!v || v.paused || v.readyState < 2) { stuckTicks = 0; return; }
+      if (Math.abs(v.currentTime - lastCt) < 0.02) {
+        stuckTicks++;
+        if (stuckTicks === 2 || stuckTicks === 5) diagSnapshot("VID_FREEZE_" + stuckTicks);
+      } else {
+        stuckTicks = 0;
+      }
+      lastCt = v.currentTime;
+    }, 1000);
 
     const playbackConfig = new cast.framework.PlaybackConfig();
     playbackConfig.shakaConfig = {
