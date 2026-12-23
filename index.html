@@ -60,7 +60,7 @@
       }
     }
 
-    function startMsePipe(streamUrl, mimeType, durSec) {
+    function startMsePipe(streamUrl, mimeType, durSec, startOffsetSec) {
       if (mseAbort) { try { mseAbort.abort(); } catch (e) {} mseAbort = null; }
       const v = getVideoEl();
       if (!v || !window.MediaSource || !MediaSource.isTypeSupported(mimeType)) {
@@ -76,6 +76,7 @@
         try {
           if (durSec > 1) ms.duration = durSec;
           const sb = ms.addSourceBuffer(mimeType);
+          if (startOffsetSec > 0) sb.timestampOffset = startOffsetSec;
           const waitUpdate = () => new Promise((res) => {
             if (!sb.updating || ctrl.signal.aborted || ms.readyState !== "open") return res();
             sb.addEventListener("updateend", res, { once: true });
@@ -84,7 +85,7 @@
           const resp = await fetch(streamUrl, { signal: ctrl.signal });
           if (!resp.ok || !resp.body) { reportLog("MSE_FETCH_ERR " + resp.status); return; }
           const reader = resp.body.getReader();
-          reportLog("MSE_OPEN ok mime=" + mimeType);
+          reportLog("MSE_OPEN ok mime=" + mimeType + " offset=" + startOffsetSec);
 
           while (!ctrl.signal.aborted && ms.readyState === "open") {
             const { value, done } = await reader.read();
@@ -149,8 +150,11 @@
             ? req.media.contentType : (lastMimeType || 'video/mp4; codecs="hev1.1.6.L120.90, mp4a.40.2"');
           reportLog("LOAD " + req.media.contentId + " ct=" + req.currentTime + " base=" + baseStartSec + " dur=" + fullMovieDur);
           if (isLivePipe) {
-            const blobUrl = startMsePipe(req.media.contentId, mime, fullMovieDur);
-            if (blobUrl) req.media.contentUrl = blobUrl;
+            const blobUrl = startMsePipe(req.media.contentId, mime, fullMovieDur, baseStartSec);
+            if (blobUrl) {
+              req.media.contentUrl = blobUrl;
+              req.currentTime = baseStartSec;
+            }
           }
         } catch (e) {}
       }
@@ -158,9 +162,8 @@
     });
 
     playerManager.setMessageInterceptor(cast.framework.messages.MessageType.MEDIA_STATUS, (status) => {
-      if (isLivePipe && status) {
-        if (typeof status.currentTime === "number") status.currentTime += baseStartSec;
-        if (status.media && fullMovieDur > 0) status.media.duration = fullMovieDur;
+      if (isLivePipe && status && status.media && fullMovieDur > 0) {
+        status.media.duration = fullMovieDur;
       }
       return status;
     });
