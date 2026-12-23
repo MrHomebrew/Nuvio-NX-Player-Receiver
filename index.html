@@ -134,10 +134,15 @@
 
     const playbackConfig = new cast.framework.PlaybackConfig();
     playbackConfig.shakaConfig = {
+      manifest: {
+        hls: {
+          sequenceMode: false
+        }
+      },
       streaming: {
-        bufferingGoal: 60,
+        bufferingGoal: 40,
         rebufferingGoal: 2,
-        bufferBehind: 20,
+        bufferBehind: 15,
         jumpLargeGaps: true,
         smallGapLimit: 0.5,
         retryParameters: { maxAttempts: 5, baseDelay: 500, backoffFactor: 1.5 }
