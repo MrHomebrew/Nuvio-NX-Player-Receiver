@@ -67,6 +67,17 @@
         try {
           const u = new URL(req.media.contentId);
           logUrl = u.origin + "/rxlog";
+          if (u.pathname.endsWith("/master.m3u8")) {
+            const can4k = context.canDisplayType("video/mp4", "hev1.1.6.L150.90", 3840, 2160);
+            const canAc3 = context.canDisplayType("audio/mp4", "ac-3");
+            const canEac3 = context.canDisplayType("audio/mp4", "ec-3");
+            if (!can4k) u.searchParams.set("compat1080", "1");
+            else u.searchParams.delete("compat1080");
+            if (canAc3) u.searchParams.set("ac3", "1");
+            if (canEac3) u.searchParams.set("ec3", "1");
+            req.media.contentId = u.toString();
+            reportLog("CAPS 4k=" + (can4k ? 1 : 0) + " ac3=" + (canAc3 ? 1 : 0) + " ec3=" + (canEac3 ? 1 : 0));
+          }
           reportLog("LOAD " + req.media.contentId + " ct=" + req.currentTime);
         } catch (e) {}
       }
