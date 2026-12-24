@@ -17,7 +17,7 @@
     const ASPECT_NS = "urn:x-cast:com.nuvio.aspect";
     const CUSTOM_NS = "urn:x-cast:com.nuvio.cast";
     let logUrl = "";
-    let currentFit = "contain"; // "contain" (Fit), "cover" (Fill), "fill" (Stretch)
+    let currentFit = "contain";
 
     const playbackConfig = new cast.framework.PlaybackConfig();
     playbackConfig.shakaConfig = {
@@ -28,9 +28,9 @@
         }
       },
       streaming: {
-        bufferingGoal: 12,
+        bufferingGoal: 20,
         rebufferingGoal: 2,
-        bufferBehind: 3600,
+        bufferBehind: 30,
         jumpLargeGaps: true,
         smallGapLimit: 2.5,
         retryParameters: { maxAttempts: 5, baseDelay: 500, backoffFactor: 1.5 }
@@ -87,18 +87,13 @@
 
     context.addCustomMessageListener(ASPECT_NS, (event) => {
       const data = event && event.data ? event.data : {};
-      if (data.fit !== undefined) {
-        applyObjectFit(data.fit);
-      }
+      if (data.fit !== undefined) applyObjectFit(data.fit);
     });
 
     context.addCustomMessageListener(CUSTOM_NS, (event) => {
       const data = event && event.data ? event.data : {};
-      if (data.type === "ASPECT_MODE" && data.mode !== undefined) {
-        applyObjectFit(data.mode);
-      } else if (data.fit !== undefined) {
-        applyObjectFit(data.fit);
-      }
+      if (data.type === "ASPECT_MODE" && data.mode !== undefined) applyObjectFit(data.mode);
+      else if (data.fit !== undefined) applyObjectFit(data.fit);
     });
 
     playerManager.setMessageInterceptor(cast.framework.messages.MessageType.LOAD, (req) => {
@@ -107,19 +102,15 @@
           const u = new URL(req.media.contentId);
           logUrl = u.origin + "/rxlog";
           const arParam = u.searchParams.get("ar");
-          if (arParam !== null) {
-            applyObjectFit(arParam);
-          } else if (req.media.customData && req.media.customData.aspectMode !== undefined) {
+          if (arParam !== null) applyObjectFit(arParam);
+          else if (req.media.customData && req.media.customData.aspectMode !== undefined) {
             applyObjectFit(req.media.customData.aspectMode);
           }
 
-          // Scope sequenceMode: false strictly to the Switch's local HLS remuxer (continuous tfdt)
           const isLocalRemux = (u.port === "28280" || u.pathname === "/master.m3u8");
           playbackConfig.shakaConfig.manifest.hls.sequenceMode = !isLocalRemux;
           const sp = playerManager.getShakaPlayer && playerManager.getShakaPlayer();
-          if (sp) {
-            sp.configure({ manifest: { hls: { sequenceMode: !isLocalRemux } } });
-          }
+          if (sp) sp.configure({ manifest: { hls: { sequenceMode: !isLocalRemux } } });
 
           reportLog("LOAD " + req.media.contentId + " ct=" + req.currentTime);
         } catch (e) {}
@@ -134,6 +125,26 @@
         ["waiting", "stalled", "error", "ended", "emptied", "seeked"].forEach((evName) => {
           v.addEventListener(evName, () => diagSnapshot("VID_" + evName.toUpperCase()));
         });
+        let lastCt = -1;
+        let stuckTicks = 0;
+        setInterval(() => {
+          if (!v || v.paused || v.ended || v.seeking) { stuckTicks = 0; lastCt = v ? v.currentTime : -1; return; }
+          const ct = v.currentTime;
+          if (ct > 0.5 && Math.abs(ct - lastCt) < 0.01) {
+            stuckTicks++;
+            if (stuckTicks >= 3 && v.buffered && v.buffered.length > 0) {
+              const bufEnd = v.buffered.end(v.buffered.length - 1);
+              if (bufEnd - ct > 1.5) {
+                diagSnapshot("NUVIO_NUDGE");
+                v.currentTime = ct + 0.06;
+                stuckTicks = 0;
+              }
+            }
+          } else {
+            stuckTicks = 0;
+          }
+          lastCt = ct;
+        }, 500);
       }
       applyObjectFit(currentFit);
       try {
@@ -163,5 +174,6 @@
   </script>
 </body>
 </html>
+
 
 
