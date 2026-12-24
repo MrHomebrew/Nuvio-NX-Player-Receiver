@@ -113,7 +113,7 @@
         const v = getVideoEl();
         if (!v || v.paused || v.ended) return;
         const ahead = getBufferedAhead(v);
-        if (ahead >= 1.5) {
+        if (ahead >= 0.25) {
           const hop = hops[idx];
           stallStep++;
           reportLog("CODEC_FLUSH_HOP step=" + stallStep + " ct=" + v.currentTime.toFixed(2) +
@@ -207,4 +207,5 @@
   </script>
 </body>
 </html>
+
 
