@@ -136,6 +136,9 @@
           sp.addEventListener("buffering", (e) => {
             if (e && e.buffering) diagSnapshot("SHAKA_BUF_ON");
           });
+          sp.addEventListener("error", (e) => {
+            reportLog("SHAKA_ERR " + JSON.stringify(e && e.detail ? e.detail : e));
+          });
         }
       } catch (e) {}
       diagSnapshot("LOAD_OK");
