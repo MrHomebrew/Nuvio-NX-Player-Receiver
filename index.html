@@ -18,6 +18,8 @@
     const CUSTOM_NS = "urn:x-cast:com.nuvio.cast";
     let logUrl = "";
     let currentFit = "contain";
+    let stallTimer = null;
+    let stallStep = 0;
 
     const playbackConfig = new cast.framework.PlaybackConfig();
     playbackConfig.shakaConfig = {
@@ -47,6 +49,17 @@
       const a = [];
       for (let i = 0; i < r.length; i++) a.push(r.start(i).toFixed(2) + "-" + r.end(i).toFixed(2));
       return a.join(",");
+    }
+
+    function getBufferedAhead(v) {
+      if (!v || !v.buffered) return 0;
+      const t = v.currentTime;
+      for (let i = 0; i < v.buffered.length; i++) {
+        if (t >= v.buffered.start(i) - 0.1 && t <= v.buffered.end(i)) {
+          return v.buffered.end(i) - t;
+        }
+      }
+      return 0;
     }
 
     function getVideoEl() {
@@ -85,6 +98,32 @@
       }
     }
 
+    function clearStallWatch() {
+      if (stallTimer) { clearTimeout(stallTimer); stallTimer = null; }
+      stallStep = 0;
+    }
+
+    function armStallWatch() {
+      if (stallTimer) return;
+      const delays = new Array(800, 1500, 3000);
+      const hops = new Array(0.10, 0.25, 0.60);
+      const idx = Math.min(stallStep, delays.length - 1);
+      stallTimer = setTimeout(() => {
+        stallTimer = null;
+        const v = getVideoEl();
+        if (!v || v.paused || v.ended) return;
+        const ahead = getBufferedAhead(v);
+        if (ahead >= 1.5) {
+          const hop = hops[idx];
+          stallStep++;
+          reportLog("CODEC_FLUSH_HOP step=" + stallStep + " ct=" + v.currentTime.toFixed(2) +
+                    " hop=" + hop.toFixed(2) + " ahead=" + ahead.toFixed(2));
+          v.currentTime = v.currentTime + hop;
+          armStallWatch();
+        }
+      }, delays[idx]);
+    }
+
     context.addCustomMessageListener(ASPECT_NS, (event) => {
       const data = event && event.data ? event.data : {};
       if (data.fit !== undefined) applyObjectFit(data.fit);
@@ -97,6 +136,7 @@
     });
 
     playerManager.setMessageInterceptor(cast.framework.messages.MessageType.LOAD, (req) => {
+      clearStallWatch();
       if (req && req.media && req.media.contentId) {
         try {
           const u = new URL(req.media.contentId);
@@ -123,7 +163,14 @@
       if (v && !v._nuvioHooked) {
         v._nuvioHooked = true;
         ["waiting", "stalled", "error", "ended", "emptied", "seeked"].forEach((evName) => {
-          v.addEventListener(evName, () => diagSnapshot("VID_" + evName.toUpperCase()));
+          v.addEventListener(evName, () => {
+            diagSnapshot("VID_" + evName.toUpperCase());
+            if (evName === "waiting" || evName === "stalled") armStallWatch();
+          });
+        });
+        v.addEventListener("playing", clearStallWatch);
+        v.addEventListener("timeupdate", () => {
+          if (!v.paused && v.readyState >= 3) clearStallWatch();
         });
       }
       applyObjectFit(currentFit);
@@ -131,7 +178,10 @@
         const sp = playerManager.getShakaPlayer && playerManager.getShakaPlayer();
         if (sp && !sp._nuvioHooked) {
           sp._nuvioHooked = true;
-          sp.addEventListener("stalldetected", () => diagSnapshot("SHAKA_STALL"));
+          sp.addEventListener("stalldetected", () => {
+            diagSnapshot("SHAKA_STALL");
+            armStallWatch();
+          });
           sp.addEventListener("gapjumped", () => diagSnapshot("SHAKA_GAP_JUMP"));
           sp.addEventListener("buffering", (e) => {
             if (e && e.buffering) diagSnapshot("SHAKA_BUF_ON");
@@ -157,3 +207,4 @@
   </script>
 </body>
 </html>
+
