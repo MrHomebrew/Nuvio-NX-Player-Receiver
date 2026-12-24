@@ -127,21 +127,32 @@
         });
         let lastCt = -1;
         let stuckTicks = 0;
+        let nudgeAttempt = 0;
         setInterval(() => {
-          if (!v || v.paused || v.ended || v.seeking) { stuckTicks = 0; lastCt = v ? v.currentTime : -1; return; }
+          if (!v || v.paused || v.ended) { stuckTicks = 0; nudgeAttempt = 0; lastCt = v ? v.currentTime : -1; return; }
           const ct = v.currentTime;
           if (ct > 0.5 && Math.abs(ct - lastCt) < 0.01) {
             stuckTicks++;
-            if (stuckTicks >= 3 && v.buffered && v.buffered.length > 0) {
+            if (stuckTicks >= 2 && v.buffered && v.buffered.length > 0) {
               const bufEnd = v.buffered.end(v.buffered.length - 1);
-              if (bufEnd - ct > 1.5) {
-                diagSnapshot("NUVIO_NUDGE");
-                v.currentTime = ct + 0.06;
+              if (bufEnd - ct > 1.0) {
+                const step = (nudgeAttempt === 0) ? 0.30 : (nudgeAttempt === 1) ? 0.65 : 1.25;
+                let targetCt = ct + step;
+                for (let i = 0; i < v.buffered.length; i++) {
+                  if (v.buffered.start(i) > ct && v.buffered.start(i) < targetCt + 0.5) {
+                    targetCt = v.buffered.start(i) + 0.05;
+                    break;
+                  }
+                }
+                diagSnapshot("NUVIO_NUDGE_" + nudgeAttempt);
+                v.currentTime = Math.min(bufEnd - 0.2, targetCt);
+                nudgeAttempt++;
                 stuckTicks = 0;
               }
             }
           } else {
             stuckTicks = 0;
+            nudgeAttempt = 0;
           }
           lastCt = ct;
         }, 500);
@@ -174,6 +185,7 @@
   </script>
 </body>
 </html>
+
 
 
 
