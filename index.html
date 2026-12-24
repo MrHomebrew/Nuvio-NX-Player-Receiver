@@ -105,8 +105,8 @@
 
     function armStallWatch() {
       if (stallTimer) return;
-      const delays = new Array(800, 1500, 3000);
-      const hops = new Array(0.10, 0.25, 0.60);
+      const delays = new Array(350, 700, 1200);
+      const hops = new Array(0.10, 0.35, 1.50);
       const idx = Math.min(stallStep, delays.length - 1);
       stallTimer = setTimeout(() => {
         stallTimer = null;
@@ -207,5 +207,3 @@
   </script>
 </body>
 </html>
-
-
