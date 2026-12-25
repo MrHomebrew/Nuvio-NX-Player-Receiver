@@ -20,6 +20,7 @@
     let currentFit = "contain";
     let stallTimer = null;
     let stallStep = 0;
+    let gapJumpUntil = 0;
 
     const playbackConfig = new cast.framework.PlaybackConfig();
     playbackConfig.shakaConfig = {
@@ -103,11 +104,12 @@
       stallStep = 0;
     }
 
-    function armStallWatch() {
+    function armStallWatch(extraDelayMs) {
       if (stallTimer) return;
       const delays = new Array(350, 700, 1200);
       const hops = new Array(0.10, 0.35, 1.50);
       const idx = Math.min(stallStep, delays.length - 1);
+      const waitMs = delays[idx] + (extraDelayMs || 0);
       stallTimer = setTimeout(() => {
         stallTimer = null;
         const v = getVideoEl();
@@ -119,9 +121,9 @@
           reportLog("CODEC_FLUSH_HOP step=" + stallStep + " ct=" + v.currentTime.toFixed(2) +
                     " hop=" + hop.toFixed(2) + " ahead=" + ahead.toFixed(2));
           v.currentTime = v.currentTime + hop;
-          armStallWatch();
+          armStallWatch(0);
         }
-      }, delays[idx]);
+      }, waitMs);
     }
 
     context.addCustomMessageListener(ASPECT_NS, (event) => {
@@ -137,6 +139,7 @@
 
     playerManager.setMessageInterceptor(cast.framework.messages.MessageType.LOAD, (req) => {
       clearStallWatch();
+      gapJumpUntil = 0;
       if (req && req.media && req.media.contentId) {
         try {
           const u = new URL(req.media.contentId);
@@ -165,7 +168,13 @@
         ["waiting", "stalled", "error", "ended", "emptied", "seeked"].forEach((evName) => {
           v.addEventListener(evName, () => {
             diagSnapshot("VID_" + evName.toUpperCase());
-            if (evName === "waiting" || evName === "stalled") armStallWatch();
+            if (evName === "seeked") {
+              clearStallWatch();
+            } else if (evName === "waiting" || evName === "stalled") {
+              const now = Date.now();
+              const extra = (now < gapJumpUntil) ? (gapJumpUntil - now + 150) : 0;
+              armStallWatch(extra);
+            }
           });
         });
         v.addEventListener("playing", clearStallWatch);
@@ -180,9 +189,13 @@
           sp._nuvioHooked = true;
           sp.addEventListener("stalldetected", () => {
             diagSnapshot("SHAKA_STALL");
-            armStallWatch();
+            armStallWatch(0);
           });
-          sp.addEventListener("gapjumped", () => diagSnapshot("SHAKA_GAP_JUMP"));
+          sp.addEventListener("gapjumped", () => {
+            gapJumpUntil = Date.now() + 250;
+            clearStallWatch();
+            diagSnapshot("SHAKA_GAP_JUMP");
+          });
           sp.addEventListener("buffering", (e) => {
             if (e && e.buffering) diagSnapshot("SHAKA_BUF_ON");
           });
