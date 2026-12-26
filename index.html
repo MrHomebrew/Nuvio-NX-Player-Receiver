@@ -170,6 +170,7 @@
             diagSnapshot("VID_" + evName.toUpperCase());
             if (evName === "seeked") {
               clearStallWatch();
+              if (v.readyState < 3 && !v.paused) armStallWatch(250);
             } else if (evName === "waiting" || evName === "stalled") {
               const now = Date.now();
               const extra = (now < gapJumpUntil) ? (gapJumpUntil - now + 150) : 0;
@@ -194,10 +195,14 @@
           sp.addEventListener("gapjumped", () => {
             gapJumpUntil = Date.now() + 250;
             clearStallWatch();
+            armStallWatch(350);
             diagSnapshot("SHAKA_GAP_JUMP");
           });
           sp.addEventListener("buffering", (e) => {
-            if (e && e.buffering) diagSnapshot("SHAKA_BUF_ON");
+            if (e && e.buffering) {
+              diagSnapshot("SHAKA_BUF_ON");
+              armStallWatch(250);
+            }
           });
           sp.addEventListener("error", (e) => {
             reportLog("SHAKA_ERR " + JSON.stringify(e && e.detail ? e.detail : e));
@@ -208,7 +213,10 @@
     });
 
     playerManager.addEventListener(cast.framework.events.EventType.BUFFERING, (ev) => {
-      if (ev && ev.isBuffering) diagSnapshot("CAF_BUFFERING");
+      if (ev && ev.isBuffering) {
+        diagSnapshot("CAF_BUFFERING");
+        armStallWatch(250);
+      }
     });
 
     playerManager.addEventListener(cast.framework.events.EventType.ERROR, (ev) => {
@@ -220,3 +228,4 @@
   </script>
 </body>
 </html>
+
