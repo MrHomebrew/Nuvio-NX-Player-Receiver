@@ -21,6 +21,7 @@
     let stallTimer = null;
     let stallStep = 0;
     let gapJumpUntil = 0;
+    let autoHopUntil = 0;
 
     const playbackConfig = new cast.framework.PlaybackConfig();
     playbackConfig.shakaConfig = {
@@ -72,6 +73,28 @@
       return document.querySelector("video");
     }
 
+    function setHudSuppressed(suppress) {
+      const cmp = document.querySelector("cast-media-player");
+      if (!cmp || !cmp.shadowRoot) return;
+      let st = cmp.shadowRoot.getElementById("nuvio-hide-hud");
+      if (suppress) {
+        if (!st) {
+          st = document.createElement("style");
+          st.id = "nuvio-hide-hud";
+          st.textContent = "tv-overlay { opacity: 0 !important; transition: none !important; }";
+          cmp.shadowRoot.appendChild(st);
+        }
+        clearTimeout(cmp._hudT);
+        cmp._hudT = setTimeout(() => {
+          const s = cmp.shadowRoot && cmp.shadowRoot.getElementById("nuvio-hide-hud");
+          if (s) s.remove();
+        }, 5400);
+      } else {
+        clearTimeout(cmp._hudT);
+        if (st) st.remove();
+      }
+    }
+
     function applyObjectFit(fitOrMode) {
       if (fitOrMode === "cover" || fitOrMode === 1 || fitOrMode === "1") currentFit = "cover";
       else if (fitOrMode === "fill" || fitOrMode === 2 || fitOrMode === "2") currentFit = "fill";
@@ -118,6 +141,8 @@
         if (ahead >= 0.25) {
           const hop = hops[idx];
           stallStep++;
+          autoHopUntil = Date.now() + 800;
+          setHudSuppressed(true);
           reportLog("CODEC_FLUSH_HOP step=" + stallStep + " ct=" + v.currentTime.toFixed(2) +
                     " hop=" + hop.toFixed(2) + " ahead=" + ahead.toFixed(2));
           v.currentTime = v.currentTime + hop;
@@ -137,9 +162,32 @@
       else if (data.fit !== undefined) applyObjectFit(data.fit);
     });
 
+    playerManager.setMessageInterceptor(cast.framework.messages.MessageType.MEDIA_STATUS, (status) => {
+      if (status && Date.now() < autoHopUntil && status.playerState === "BUFFERING") {
+        status.playerState = "PLAYING";
+        if (status.extendedStatus) delete status.extendedStatus;
+      }
+      return status;
+    });
+
+    playerManager.setMessageInterceptor(cast.framework.messages.MessageType.SEEK, (req) => {
+      autoHopUntil = 0;
+      setHudSuppressed(false);
+      clearStallWatch();
+      return req;
+    });
+
+    playerManager.setMessageInterceptor(cast.framework.messages.MessageType.PAUSE, (req) => {
+      autoHopUntil = 0;
+      setHudSuppressed(false);
+      return req;
+    });
+
     playerManager.setMessageInterceptor(cast.framework.messages.MessageType.LOAD, (req) => {
       clearStallWatch();
       gapJumpUntil = 0;
+      autoHopUntil = 0;
+      setHudSuppressed(false);
       if (req && req.media && req.media.contentId) {
         try {
           const u = new URL(req.media.contentId);
@@ -228,4 +276,3 @@
   </script>
 </body>
 </html>
-
