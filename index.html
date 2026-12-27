@@ -23,6 +23,7 @@
     let gapJumpUntil = 0;
     let autoHopUntil = 0;
     let allowHudUntil = 0;
+    let lastDroppedFrames = 0;
 
     const playbackConfig = new cast.framework.PlaybackConfig();
     playbackConfig.shakaConfig = {
@@ -73,6 +74,7 @@
       }
       return document.querySelector("video");
     }
+
     function syncHudVisibility() {
       const cmp = document.querySelector("cast-media-player");
       if (!cmp || !cmp.shadowRoot) return;
@@ -134,7 +136,17 @@
 
     function armStallWatch(extraDelayMs) {
       if (stallTimer) return;
-      const delays = new Array(500, 1200, 2000);
+      const v0 = getVideoEl();
+      let isDropping = false;
+      if (v0 && v0.getVideoPlaybackQuality) {
+        const dropNow = v0.getVideoPlaybackQuality().droppedVideoFrames || 0;
+        if (dropNow > lastDroppedFrames) {
+          isDropping = true;
+          lastDroppedFrames = dropNow;
+        }
+      }
+      const baseDelay = isDropping ? 1400 : 650;
+      const delays = new Array(baseDelay, 2000, 3500);
       const hops = new Array(0.045, 0.12, 0.50);
       const idx = Math.min(stallStep, delays.length - 1);
       const waitMs = delays[idx] + (extraDelayMs || 0);
@@ -160,7 +172,6 @@
         }
       }, waitMs);
     }
-
     context.addCustomMessageListener(ASPECT_NS, (event) => {
       const data = event && event.data ? event.data : {};
       if (data.fit !== undefined) applyObjectFit(data.fit);
@@ -202,10 +213,12 @@
       unlockHud(5500);
       return req;
     });
+
     playerManager.setMessageInterceptor(cast.framework.messages.MessageType.LOAD, (req) => {
       clearStallWatch();
       gapJumpUntil = 0;
       autoHopUntil = 0;
+      lastDroppedFrames = 0;
       unlockHud(5500);
       if (req && req.media && req.media.contentId) {
         try {
@@ -218,9 +231,18 @@
           }
 
           const isLocalRemux = (u.port === "28280" || u.pathname === "/master.m3u8");
+          const bufGoal = isLocalRemux ? 12 : 20;
+          const bufBehind = isLocalRemux ? 10 : 30;
           playbackConfig.shakaConfig.manifest.hls.sequenceMode = !isLocalRemux;
+          playbackConfig.shakaConfig.streaming.bufferingGoal = bufGoal;
+          playbackConfig.shakaConfig.streaming.bufferBehind = bufBehind;
           const sp = playerManager.getShakaPlayer && playerManager.getShakaPlayer();
-          if (sp) sp.configure({ manifest: { hls: { sequenceMode: !isLocalRemux } } });
+          if (sp) {
+            sp.configure({
+              manifest: { hls: { sequenceMode: !isLocalRemux } },
+              streaming: { bufferingGoal: bufGoal, bufferBehind: bufBehind }
+            });
+          }
 
           reportLog("LOAD " + req.media.contentId + " ct=" + req.currentTime);
         } catch (e) {}
