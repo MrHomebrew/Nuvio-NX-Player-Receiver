@@ -22,6 +22,7 @@
     let stallStep = 0;
     let gapJumpUntil = 0;
     let autoHopUntil = 0;
+    let allowHudUntil = 0;
 
     const playbackConfig = new cast.framework.PlaybackConfig();
     playbackConfig.shakaConfig = {
@@ -72,26 +73,30 @@
       }
       return document.querySelector("video");
     }
-
-    function setHudSuppressed(suppress) {
+    function syncHudVisibility() {
       const cmp = document.querySelector("cast-media-player");
       if (!cmp || !cmp.shadowRoot) return;
       let st = cmp.shadowRoot.getElementById("nuvio-hide-hud");
-      if (suppress) {
+      const showHud = Date.now() < allowHudUntil;
+      if (!showHud) {
         if (!st) {
           st = document.createElement("style");
           st.id = "nuvio-hide-hud";
-          st.textContent = "tv-overlay { opacity: 0 !important; transition: none !important; }";
+          st.textContent = "tv-overlay { display: none !important; visibility: hidden !important; opacity: 0 !important; }";
           cmp.shadowRoot.appendChild(st);
         }
+      } else if (st) {
+        st.remove();
+      }
+    }
+
+    function unlockHud(durationMs) {
+      allowHudUntil = Date.now() + (durationMs || 5500);
+      syncHudVisibility();
+      const cmp = document.querySelector("cast-media-player");
+      if (cmp) {
         clearTimeout(cmp._hudT);
-        cmp._hudT = setTimeout(() => {
-          const s = cmp.shadowRoot && cmp.shadowRoot.getElementById("nuvio-hide-hud");
-          if (s) s.remove();
-        }, 5400);
-      } else {
-        clearTimeout(cmp._hudT);
-        if (st) st.remove();
+        cmp._hudT = setTimeout(syncHudVisibility, (durationMs || 5500) + 50);
       }
     }
 
@@ -129,22 +134,27 @@
 
     function armStallWatch(extraDelayMs) {
       if (stallTimer) return;
-      const delays = new Array(350, 700, 1200);
-      const hops = new Array(0.10, 0.35, 1.50);
+      const delays = new Array(500, 1200, 2000);
+      const hops = new Array(0.045, 0.12, 0.50);
       const idx = Math.min(stallStep, delays.length - 1);
       const waitMs = delays[idx] + (extraDelayMs || 0);
       stallTimer = setTimeout(() => {
         stallTimer = null;
         const v = getVideoEl();
         if (!v || v.paused || v.ended) return;
+        if (v.seeking) {
+          armStallWatch(250);
+          return;
+        }
         const ahead = getBufferedAhead(v);
         if (ahead >= 0.25) {
           const hop = hops[idx];
           stallStep++;
-          autoHopUntil = Date.now() + 800;
-          setHudSuppressed(true);
+          autoHopUntil = Date.now() + 900;
+          allowHudUntil = 0;
+          syncHudVisibility();
           reportLog("CODEC_FLUSH_HOP step=" + stallStep + " ct=" + v.currentTime.toFixed(2) +
-                    " hop=" + hop.toFixed(2) + " ahead=" + ahead.toFixed(2));
+                    " hop=" + hop.toFixed(3) + " ahead=" + ahead.toFixed(2));
           v.currentTime = v.currentTime + hop;
           armStallWatch(0);
         }
@@ -172,22 +182,31 @@
 
     playerManager.setMessageInterceptor(cast.framework.messages.MessageType.SEEK, (req) => {
       autoHopUntil = 0;
-      setHudSuppressed(false);
+      unlockHud(5500);
       clearStallWatch();
       return req;
     });
 
     playerManager.setMessageInterceptor(cast.framework.messages.MessageType.PAUSE, (req) => {
       autoHopUntil = 0;
-      setHudSuppressed(false);
+      unlockHud(60000);
       return req;
     });
 
+    playerManager.setMessageInterceptor(cast.framework.messages.MessageType.PLAY, (req) => {
+      unlockHud(3500);
+      return req;
+    });
+
+    playerManager.setMessageInterceptor(cast.framework.messages.MessageType.DISPLAY_STATUS, (req) => {
+      unlockHud(5500);
+      return req;
+    });
     playerManager.setMessageInterceptor(cast.framework.messages.MessageType.LOAD, (req) => {
       clearStallWatch();
       gapJumpUntil = 0;
       autoHopUntil = 0;
-      setHudSuppressed(false);
+      unlockHud(5500);
       if (req && req.media && req.media.contentId) {
         try {
           const u = new URL(req.media.contentId);
@@ -210,6 +229,7 @@
     });
 
     playerManager.addEventListener(cast.framework.events.EventType.PLAYER_LOAD_COMPLETE, () => {
+      syncHudVisibility();
       const v = getVideoEl();
       if (v && !v._nuvioHooked) {
         v._nuvioHooked = true;
@@ -220,13 +240,17 @@
               clearStallWatch();
               if (v.readyState < 3 && !v.paused) armStallWatch(250);
             } else if (evName === "waiting" || evName === "stalled") {
+              syncHudVisibility();
               const now = Date.now();
               const extra = (now < gapJumpUntil) ? (gapJumpUntil - now + 150) : 0;
               armStallWatch(extra);
             }
           });
         });
-        v.addEventListener("playing", clearStallWatch);
+        v.addEventListener("playing", () => {
+          clearStallWatch();
+          syncHudVisibility();
+        });
         v.addEventListener("timeupdate", () => {
           if (!v.paused && v.readyState >= 3) clearStallWatch();
         });
@@ -262,12 +286,14 @@
 
     playerManager.addEventListener(cast.framework.events.EventType.BUFFERING, (ev) => {
       if (ev && ev.isBuffering) {
+        syncHudVisibility();
         diagSnapshot("CAF_BUFFERING");
         armStallWatch(250);
       }
     });
 
     playerManager.addEventListener(cast.framework.events.EventType.ERROR, (ev) => {
+      unlockHud(10000);
       reportLog("CAF_ERR " + JSON.stringify(ev));
       diagSnapshot("CAF_ERR_SNAP");
     });
